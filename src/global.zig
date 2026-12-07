@@ -112,6 +112,10 @@ pub fn addMusicBrainzReleaseGroup(ally: Allocator, io: Io, id: []const u8) (Allo
     try songinfoLock(io);
     defer songinfoUnlock(io);
 
+    return addMusicBrainzReleaseGroup_Locked(ally, id);
+}
+
+pub fn addMusicBrainzReleaseGroup_Locked(ally: Allocator, id: []const u8) (Allocator.Error || Io.Cancelable)!void {
     const start = str_buf.items.len;
     try str_buf.appendSlice(ally, id);
     songinfo.musicbrainz = .{ .release_group = str_buf.items[start..] };

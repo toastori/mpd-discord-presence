@@ -8,7 +8,7 @@ const Formatter = @import("../formatter/Formatter.zig");
 const global = @import("../global.zig");
 const config = @import("../config.zig");
 
-const albumart_search = @import("albumart.zig").search;
+const albumart_get = @import("albumart.zig").get;
 
 pub const MainError =
     error{ UnsupportedClock, FormatterInitFailed } ||
@@ -81,7 +81,7 @@ fn innerMain(
     var state_line2_buf: [1024]u8 = undefined;
     var large_img_buf: [512]u8 = undefined;
 
-    const do_seatch_albumart = config.get().search_albumart;
+    const do_search_albumart = config.get().search_albumart;
     var albumart_work: ?Io.Future(void) = null;
     defer if (albumart_work) |*work| work.cancel(io);
     var albumart_searching_id: ?u32 = null;
@@ -96,18 +96,25 @@ fn innerMain(
         global.songinfoLock(io) catch return;
         defer global.songinfoUnlock(io);
 
-        if (albumart_work) |*work| {
-            std.debug.assert(albumart_searching_id != null);
-            if (albumart_searching_id.? != playinfo.song_id) {
-                work.cancel(io);
-                albumart_work = null;
-                albumart_searching_id = null;
-            }
-        }
-
         if (playinfo.state == .stop) {
             client.clearActivity(io, msg_queue);
             continue;
+        }
+
+        // Album Art
+        if (do_search_albumart and global.songinfo.musicbrainz == null) search_albumart: {
+            if (albumart_work != null) std.debug.assert(albumart_searching_id != null);
+            // Searching
+            if (albumart_work != null and albumart_searching_id.? == playinfo.song_id) break :search_albumart;
+            // Searching other song
+            if (albumart_work != null and albumart_searching_id.? != playinfo.song_id) {
+                albumart_work.?.cancel(io);
+                albumart_work = null;
+                albumart_searching_id = null;
+            }
+
+            albumart_work = albumart_get(ally, io, signal_queue);
+            albumart_searching_id = playinfo.song_id;
         }
 
         const now: u64 = @bitCast(std.Io.Timestamp.now(io, .real).toMilliseconds());
@@ -135,11 +142,6 @@ fn innerMain(
                 .release_group => |id| std.fmt.bufPrint(&large_img_buf, "https://coverartarchive.org/release-group/{s}/front-250", .{id}) catch unreachable,
             } else null,
         };
-
-        if (do_seatch_albumart and activity.large_image == null and albumart_work == null) {
-            albumart_work = io.concurrent(albumart_search, .{ ally, io, signal_queue }) catch null;
-            albumart_searching_id = playinfo.song_id;
-        }
 
         try client.updateActivity(io, activity, msg_queue);
     }

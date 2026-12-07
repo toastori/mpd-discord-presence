@@ -12,7 +12,7 @@ const mpd_main = @import("works/mpd.zig").main;
 const msg_queue_main = @import("works/msg_queue.zig").main;
 const rpc_main = @import("works/rpc.zig").main;
 
-const albumart_deinit = @import("works/albumart.zig").deinit;
+const albumart_client = &@import("works/albumart.zig").client;
 
 pub fn main(init: std.process.Init) void {
     const gpa = init.gpa;
@@ -28,6 +28,9 @@ pub fn main(init: std.process.Init) void {
     // Config
     config.init(gpa, arena, io, init.environ_map) catch
         std.log.warn("unable to read/get config file, default is used instead.", .{});
+
+    if (config.get().search_albumart) albumart_client.* = .{ .allocator = gpa, .io = io };
+    defer if (config.get().search_albumart) albumart_client.deinit();
 
     // Actual code start here
     innerMain(gpa, io, init.environ_map) catch |err| {

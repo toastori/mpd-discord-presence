@@ -4,21 +4,82 @@ const Io = std.Io;
 const bufPrint = std.fmt.bufPrint;
 
 const global = @import("../global.zig");
+pub var client: std.http.Client = undefined;
 
 const mbz_rg = "https://musicbrainz.org/ws/2/release-group/?";
+const MBZ_RGID_LEN = 32 + 4; // 32 digits + 4 hiphens
 
-pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool)) void {
+var history_pool: HistoryPool = .{};
+
+const HistoryPool = struct {
+    album_start: [POOL_SIZE][8]u8 = @splat(@splat(0)),
+    album_hash:  [POOL_SIZE]u64 = undefined, //todo
+    album_len:   [POOL_SIZE]u32 = @splat(0),
+    album_id:    [POOL_SIZE][MBZ_RGID_LEN]u8 = undefined,
+    end: u8 = 0,
+    const POOL_SIZE = 4;
+
+    pub fn append(self: *HistoryPool, album_start: [8]u8, album_hash: u64, album_len: u32, album_id: [MBZ_RGID_LEN]u8) void {
+        self.album_start[self.end] = album_start;
+        self.album_len[self.end]   = album_len;
+        self.album_hash[self.end]  = album_hash;
+        self.album_id[self.end]    = album_id;
+
+        self.end = (self.end + 1) % POOL_SIZE;
+    }
+
+    pub fn getID(self: *HistoryPool, album_name: []const u8, album_artist: []const u8) ?[MBZ_RGID_LEN]u8 {
+        for (0..POOL_SIZE) |i| {
+            if (self.album_len[i] != album_name.len) continue;
+            if (!std.mem.eql(u8, self.album_start[i][0..@min(album_name.len, 8)], album_name[0..@min(album_name.len, 8)]))
+                continue;
+            if (self.album_hash[i] == fnv1a(album_name, album_artist)) return self.album_id[i];
+        }
+        return null;
+    }
+
+    pub fn fnv1a(album_name: []const u8, album_artist: []const u8) u64 {
+        const fnv_prime: u64 = 1099511628211;
+        var hash: u64 = 14695981039346656037;
+        for (album_name) |byte| {
+            hash ^= byte;
+            hash *%= fnv_prime;
+        }
+        for (album_artist) |byte| {
+            hash ^= byte;
+            hash *%= fnv_prime;
+        }
+        return hash;
+    }
+};
+
+/// Assert the thread already locked songingo
+pub fn get(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool)) ?Io.Future(void) {
+    var album_start: [8]u8 = @splat(0);
+    const album_hash: u64, const album_len: u32 = history_fetch: {
+        const album_name  : []const u8 = global.songinfo.album orelse return null;
+        const album_artist: []const u8 = global.songinfo.albumArtistFallback() orelse "";
+
+        @memcpy(album_start[0..@min(album_name.len, 8)], album_name.ptr);
+
+        const mbz_id = history_pool.getID(album_name, album_artist)
+            orelse break :history_fetch .{
+                HistoryPool.fnv1a(album_name, album_artist),
+                @truncate(album_name.len),
+            };
+
+        global.addMusicBrainzReleaseGroup_Locked(ally, &mbz_id) catch return null;
+        return null;
+    };
+    return io.concurrent(search, .{ally, io, signal_queue, album_start, album_hash, album_len}) catch null;
+}
+
+pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool), album_start: [8]u8, album_hash: u64, album_len: u32) void {
     var uri_buf: [1024]u8 = undefined;
     var buffer: [1024]u8 = undefined;
 
     // Simply avoid musicbrainz rate limit
     io.sleep(.fromSeconds(1), .boot) catch return;
-
-    var arena: std.heap.ArenaAllocator = .init(ally);
-    defer arena.deinit();
-
-    var client: std.http.Client = .{ .allocator = arena.allocator(), .io = io };
-    defer client.deinit();
 
     var writer: FillingWriter = .init(&buffer);
 
@@ -49,7 +110,11 @@ pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool)) void {
     if (std.mem.findPosLinear(u8, res, 0, "\"id\":")) |idx| {
         // hardcoded release-id position after "id":
         // "id":" is len 6, while uuid is 32 + 4 (32 digits + 4 dashes '-')
-        global.addMusicBrainzReleaseGroup(ally, io, res[idx + 6..idx + 6 + 32 + 4]) catch return;
+        const mbz_id: []const u8 = res[idx + 6..][0..32 + 4];
+
+        history_pool.append(album_start, album_hash, album_len, mbz_id[0..MBZ_RGID_LEN].*);
+
+        global.addMusicBrainzReleaseGroup(ally, io, mbz_id) catch return;
         signal_queue.putOne(io, true) catch return;
     }
 }
