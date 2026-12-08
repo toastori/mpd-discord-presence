@@ -17,7 +17,7 @@ pub fn main(
     ally: Allocator,
     io: Io,
     client: *discord.Client,
-    signal_queue: *Io.Queue(bool),
+    signal_queue: *Io.Queue(?global.Signal),
     msg_queue: *Io.Queue(discord.MsgQueueItem),
 ) MainError!void {
     var details: Formatter, var state: Formatter, var state_l2: ?Formatter = blk: {
@@ -73,7 +73,7 @@ fn innerMain(
     details: *Formatter,
     state: *Formatter,
     state_line2: ?*Formatter,
-    signal_queue: *Io.Queue(bool),
+    signal_queue: *Io.Queue(?global.Signal),
     msg_queue: *Io.Queue(discord.MsgQueueItem),
 ) QueueingError!void {
     var details_buf: [1024]u8 = undefined;
@@ -86,7 +86,10 @@ fn innerMain(
     defer if (albumart_work) |*work| work.cancel(io);
     var albumart_searching_id: ?u32 = null;
 
-    while (signal_queue.getOne(io) catch return) {
+    var start_timestamp: u64 = undefined;
+    var end_timestamp: u64 = undefined;
+
+    while (signal_queue.getOne(io) catch return) |signal| {
         const playinfo = blk: {
             global.playinfoLock(io) catch return;
             defer global.playinfoUnlock(io);
@@ -117,9 +120,11 @@ fn innerMain(
             albumart_searching_id = playinfo.song_id;
         }
 
-        const now: u64 = @bitCast(std.Io.Timestamp.now(io, .real).toMilliseconds());
-        const start: u64 = @intCast(now - playinfo.elapsed);
-        const end: u64 = start + playinfo.duration;
+        if (signal == .mpd) {
+            const now: u64 = @bitCast(std.Io.Timestamp.now(io, .real).toMilliseconds());
+            start_timestamp = @intCast(now - playinfo.elapsed);
+            end_timestamp = start_timestamp + playinfo.duration;
+        }
 
         details.evaluate();
         const details_str = try std.fmt.bufPrint(&details_buf, "{f}", .{details});
@@ -136,7 +141,7 @@ fn innerMain(
             .state_line2 = state_line2_str,
             .activity_type = .listening,
             .status_display_type = .state,
-            .timestamps = .{ .start = start, .end = end },
+            .timestamps = .{ .start = start_timestamp, .end = end_timestamp },
             .large_image = if (global.songinfo.musicbrainz) |mbz| switch (mbz) {
                 .release => |id| std.fmt.bufPrint(&large_img_buf, "https://coverartarchive.org/release/{s}/front-250", .{id}) catch unreachable,
                 .release_group => |id| std.fmt.bufPrint(&large_img_buf, "https://coverartarchive.org/release-group/{s}/front-250", .{id}) catch unreachable,

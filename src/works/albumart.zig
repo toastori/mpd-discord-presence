@@ -54,7 +54,7 @@ const HistoryPool = struct {
 };
 
 /// Assert the thread already locked songingo
-pub fn get(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool)) ?Io.Future(void) {
+pub fn get(ally: Allocator, io: Io, signal_queue: *Io.Queue(?global.Signal)) ?Io.Future(void) {
     var album_start: [8]u8 = @splat(0);
     const album_hash: u64, const album_len: u32 = history_fetch: {
         const album_name  : []const u8 = global.songinfo.album orelse return null;
@@ -74,9 +74,12 @@ pub fn get(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool)) ?Io.Future(vo
     return io.concurrent(search, .{ally, io, signal_queue, album_start, album_hash, album_len}) catch null;
 }
 
-pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool), album_start: [8]u8, album_hash: u64, album_len: u32) void {
+pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(?global.Signal), album_start: [8]u8, album_hash: u64, album_len: u32) void {
     var uri_buf: [1024]u8 = undefined;
     var buffer: [1024]u8 = undefined;
+
+    var redirect_buf: [1024]u8 = undefined;
+    var decompress_buf: [1024]u8 = undefined;
 
     // Simply avoid musicbrainz rate limit
     io.sleep(.fromSeconds(1), .boot) catch return;
@@ -99,12 +102,26 @@ pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool), album_star
         ) catch return;
     };
 
-    const id_fetch = client.fetch(.{
-        .method = .GET,
-        .response_writer = &writer.interface,
-        .location = .{ .url = url },
-    }) catch return;
-    if (id_fetch.status.class() != .success) return;
+    for (0..8) |_| {
+        const id_fetch: std.http.Client.FetchResult = client.fetch(.{
+            .method = .GET,
+            .response_writer = &writer.interface,
+            .redirect_buffer = &redirect_buf,
+            .decompress_buffer = &decompress_buf,
+            .location = .{ .url = url },
+        }) catch .{ .status = @fromBackingInt(400) };
+
+        if (id_fetch.status.class() == .client_error or id_fetch.status.class() == .server_error) {
+            if (id_fetch.status == .service_unavailable) {
+                io.sleep(.fromSeconds(10), .boot) catch return;
+            } else if (writer.end != 0) {
+                std.log.warn("fetch error but writer is written: {d}", .{@backingInt(id_fetch.status)});
+                break;
+            } else {
+                io.sleep(.fromSeconds(1), .boot) catch return;
+            }
+        } else break;
+    }
 
     const res = writer.written();
     if (std.mem.findPosLinear(u8, res, 0, "\"id\":")) |idx| {
@@ -115,7 +132,7 @@ pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(bool), album_star
         history_pool.append(album_start, album_hash, album_len, mbz_id[0..MBZ_RGID_LEN].*);
 
         global.addMusicBrainzReleaseGroup(ally, io, mbz_id) catch return;
-        signal_queue.putOne(io, true) catch return;
+        signal_queue.putOne(io, .albumart) catch return;
     }
 }
 

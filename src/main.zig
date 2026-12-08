@@ -49,7 +49,7 @@ pub const MainSelectResult = union(enum) {
 
 const JuicyError = error{OtherError} || Io.ConcurrentError;
 fn innerMain(ally: Allocator, io: Io, envmap: *std.process.Environ.Map) JuicyError!void {
-    var signal_queue: Io.Queue(bool) = .init(&.{});
+    var signal_queue: Io.Queue(?global.Signal) = .init(&.{});
     var msg_queue: Io.Queue(discord.MsgQueueItem) = .init(&.{});
 
     var select_buf: [4]MainSelectResult = undefined;
@@ -90,22 +90,22 @@ fn innerMain(ally: Allocator, io: Io, envmap: *std.process.Environ.Map) JuicyErr
 }
 
 /// Handles Terminate Signal
-fn stop(io: Io, queue: *Io.Queue(bool)) void {
+fn stop(io: Io, queue: *Io.Queue(?global.Signal)) void {
     const Handler = struct {
-        var _queue: *Io.Queue(bool) = undefined;
+        var _queue: *Io.Queue(?global.Signal) = undefined;
         var _io: Io = undefined;
 
         const quit = if (builtin.os.tag == .windows) quitWindows else quitPosix;
 
         fn quitPosix(sig: std.c.SIG) callconv(.c) void {
             if (sig == .TERM)
-                _queue.putOne(_io, false) catch {};
+                _queue.putOne(_io, null) catch {};
         }
 
         fn quitWindows(sig: u32) callconv(.c) c_int {
             const signal: std.posix.SIG = @enumFromInt(sig);
             while (signal != .TERM and signal != .BREAK) {} else {
-                _queue.putOne(_io, false) catch {};
+                _queue.putOne(_io, null) catch {};
                 return 0;
             }
         }

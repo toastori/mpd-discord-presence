@@ -8,7 +8,7 @@ const global = @import("../global.zig");
 const config = @import("../config.zig");
 
 pub const MainError = error{ UnexpectedResponse, InvalidMpdAddr } || Allocator.Error;
-pub fn main(ally: Allocator, io: Io, queue: *Io.Queue(bool)) MainError!void {
+pub fn main(ally: Allocator, io: Io, queue: *Io.Queue(?global.Signal)) MainError!void {
     var conn_retry_printed: bool = false;
 
     const addr = try classifyAddr(config.get().mpd_addr);
@@ -53,7 +53,7 @@ pub fn main(ally: Allocator, io: Io, queue: *Io.Queue(bool)) MainError!void {
 const InnerError =
     error{ ReadFailed, WriteFailed, UnexpectedResponse } ||
     Allocator.Error;
-fn innerMain(ally: Allocator, io: Io, r: *Io.Reader, w: *Io.Writer, queue: *Io.Queue(bool)) InnerError!void {
+fn innerMain(ally: Allocator, io: Io, r: *Io.Reader, w: *Io.Writer, queue: *Io.Queue(?global.Signal)) InnerError!void {
     while (true) {
         // PlayInfo / Status
         try w.writeAll("status\n");
@@ -73,7 +73,7 @@ fn innerMain(ally: Allocator, io: Io, r: *Io.Reader, w: *Io.Writer, queue: *Io.Q
             };
         }
 
-        queue.putOne(io, true) catch return; // signify PlayInfo and SongInfo is ready, msg_queue should update
+        queue.putOne(io, .mpd) catch return; // signify PlayInfo and SongInfo is ready, msg_queue should update
 
         try w.writeAll("idle player\n");
         try w.flush();

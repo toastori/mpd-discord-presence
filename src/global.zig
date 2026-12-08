@@ -5,6 +5,8 @@ const Io = std.Io;
 const SongInfo = @import("song_state/SongInfo.zig");
 const PlayInfo = @import("song_state/PlayInfo.zig");
 
+pub const Signal = enum { mpd, albumart };
+
 pub var playinfo: PlayInfo = .{};
 var playinfo_mutex: std.Io.Mutex = .init;
 
