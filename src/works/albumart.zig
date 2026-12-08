@@ -102,6 +102,7 @@ pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(?global.Signal), 
         ) catch return;
     };
 
+    // At most 8 search attempts
     for (0..8) |_| {
         const id_fetch: std.http.Client.FetchResult = client.fetch(.{
             .method = .GET,
@@ -109,30 +110,31 @@ pub fn search(ally: Allocator, io: Io, signal_queue: *Io.Queue(?global.Signal), 
             .redirect_buffer = &redirect_buf,
             .decompress_buffer = &decompress_buf,
             .location = .{ .url = url },
-        }) catch .{ .status = @fromBackingInt(400) };
+        }) catch .{ .status = .bad_request };
 
+        const res = writer.written();
         if (id_fetch.status.class() == .client_error or id_fetch.status.class() == .server_error) {
-            if (id_fetch.status == .service_unavailable) {
+            if (id_fetch.status == .service_unavailable and std.mem.startsWith(u8, res, "{\"error\":")) {
+                writer.end = 0;
                 io.sleep(.fromSeconds(10), .boot) catch return;
-            } else if (writer.end != 0) {
-                std.log.warn("fetch error but writer is written: {d}", .{@backingInt(id_fetch.status)});
-                break;
-            } else {
+                continue;
+            } else if (writer.end == 0) {
                 io.sleep(.fromSeconds(1), .boot) catch return;
+                continue;
             }
-        } else break;
-    }
+        }
 
-    const res = writer.written();
-    if (std.mem.findPosLinear(u8, res, 0, "\"id\":")) |idx| {
-        // hardcoded release-id position after "id":
-        // "id":" is len 6, while uuid is 32 + 4 (32 digits + 4 dashes '-')
-        const mbz_id: []const u8 = res[idx + 6..][0..32 + 4];
+        if (std.mem.findPosLinear(u8, res, 0, "\"id\":")) |idx| {
+            // hardcoded release-id position after "id":
+            // "id":" is len 6, while uuid is 32 + 4 (32 digits + 4 dashes '-')
+            const mbz_id: []const u8 = res[idx + 6..][0..32 + 4];
 
-        history_pool.append(album_start, album_hash, album_len, mbz_id[0..MBZ_RGID_LEN].*);
+            history_pool.append(album_start, album_hash, album_len, mbz_id[0..MBZ_RGID_LEN].*);
 
-        global.addMusicBrainzReleaseGroup(ally, io, mbz_id) catch return;
-        signal_queue.putOne(io, .albumart) catch return;
+            global.addMusicBrainzReleaseGroup(ally, io, mbz_id) catch return;
+            signal_queue.putOne(io, .albumart) catch return;
+            break;
+        } else io.sleep(.fromSeconds(1), .boot) catch return;
     }
 }
 
