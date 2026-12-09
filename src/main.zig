@@ -56,8 +56,6 @@ fn innerMain(ally: Allocator, io: Io, envmap: *std.process.Environ.Map) JuicyErr
     var select: Io.Select(MainSelectResult) = .init(io, &select_buf);
     defer _ = select.cancel();
 
-    if (builtin.mode == .debug) stop(io, &signal_queue);
-
     var client: discord.Client = .new(config.get().client_id);
 
     try select.concurrent(.mpd, mpd_main, .{ ally, io, &signal_queue });
@@ -86,46 +84,6 @@ fn innerMain(ally: Allocator, io: Io, envmap: *std.process.Environ.Map) JuicyErr
                 return JuicyError.OtherError;
             },
         }
-    }
-}
-
-/// Handles Terminate Signal
-fn stop(io: Io, queue: *Io.Queue(?global.Signal)) void {
-    const Handler = struct {
-        var _queue: *Io.Queue(?global.Signal) = undefined;
-        var _io: Io = undefined;
-
-        const quit = if (builtin.os.tag == .windows) quitWindows else quitPosix;
-
-        fn quitPosix(sig: std.c.SIG) callconv(.c) void {
-            if (sig == .TERM)
-                _queue.putOne(_io, null) catch {};
-        }
-
-        fn quitWindows(sig: u32) callconv(.c) c_int {
-            const signal: std.posix.SIG = @enumFromInt(sig);
-            while (signal != .TERM and signal != .BREAK) {} else {
-                _queue.putOne(_io, null) catch {};
-                return 0;
-            }
-        }
-    };
-
-    Handler._queue = queue;
-    Handler._io = io;
-
-    if (builtin.os.tag == .windows) {
-        // std.os.windows.SetConsoleCtrlHandler(Handler.quit, true) catch {
-        //     std.log.err("seems like windows cannot handle signals", .{});
-        //     std.process.exit(1);
-        // };
-    } else {
-        var handler: std.posix.Sigaction = .{
-            .handler = .{ .handler = Handler.quit },
-            .mask = std.posix.sigemptyset(),
-            .flags = 0,
-        };
-        std.posix.sigaction(.TERM, &handler, null);
     }
 }
 
