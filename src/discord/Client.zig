@@ -36,11 +36,13 @@ pub const StartError =
     ConnectError;
 pub fn start(self: *Client, io: Io, envmap: *std.process.Environ.Map) StartError!void {
     self.conn = try connectRpc(io, envmap);
+    errdefer self.end(io);
     self.handshake(io) catch return StartError.HandshakeFailed;
 }
 
 pub fn end(self: *Client, io: Io) void {
     if (self.conn != null) self.conn.?.close(io);
+    self.conn = null;
 }
 
 /// Queue an activity update
@@ -89,8 +91,9 @@ pub fn sender(client: *Client, io: Io, msg_queue: *Io.Queue(MsgQueueItem)) (Writ
 
         const op = try r.takeInt(u32, .little); // opcode
         const msg_len = try r.takeInt(u32, .little);
-        const msg = try r.take(msg_len);
+        const msg = try r.take(@min(1024, msg_len));
         if (op > 4) std.log.err("discord: {s}", .{msg});
+        if (msg_len -| 1024 > 0) _ = try r.discardRemaining();
     }
 }
 
@@ -166,8 +169,9 @@ fn handshake(self: Client, io: Io) (Writer.Error || Reader.Error)!void {
 
     const op = try r.takeInt(u32, .little); // opcode
     const msg_len = try r.takeInt(u32, .little);
-    const msg = try r.take(msg_len);
+    const msg = try r.take(@min(1024, msg_len));
     if (op > 4) std.log.info("discord handshake failed with response: {s}", .{msg});
+    if (msg_len -| 1024 > 0) _ = try r.discardRemaining();
 }
 
 fn nonce(io: Io) u32 {
