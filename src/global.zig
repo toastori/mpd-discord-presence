@@ -46,8 +46,7 @@ pub fn playinfoUnlock(io: Io) void {
     playinfo_mutex.unlock(io);
 }
 
-pub const UpdatePlayInfoError =
-    error{ Canceled, UnexpectedResponse, ReadFailed };
+pub const UpdatePlayInfoError = error{ Canceled, UnexpectedResponse, ReadFailed };
 /// Return true if song changes
 pub fn updatePlayInfos(io: Io, r: *Io.Reader) UpdatePlayInfoError!bool {
     try playinfoLock(io);

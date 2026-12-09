@@ -31,9 +31,7 @@ pub fn new(client_id: u64) Client {
     };
 }
 
-pub const StartError =
-    error{HandshakeFailed} ||
-    ConnectError;
+pub const StartError = error{ HandshakeFailed } || ConnectError;
 pub fn start(self: *Client, io: Io, envmap: *std.process.Environ.Map) StartError!void {
     self.conn = try connectRpc(io, envmap);
     errdefer self.end(io);

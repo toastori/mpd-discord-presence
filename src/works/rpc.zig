@@ -9,14 +9,7 @@ const discord = @import("../discord.zig");
 const global = @import("../global.zig");
 const config = @import("../config.zig");
 
-const MainError =
-    error{ UnsupportedClock, NameTooLong } ||
-    Io.ConcurrentError ||
-    Allocator.Error;
-const MainResult = struct {
-    sender: Io.Future(Io.Writer.Error!void),
-    reader: Io.Future(Io.Reader.Error!void),
-};
+const MainError = error{ NameTooLong } || Io.ConcurrentError || Allocator.Error;
 pub fn main(
     io: Io,
     select: *Io.Select(MainSelectResult),
@@ -41,7 +34,7 @@ pub fn main(
             };
             if (idle_work == null) idle_work = try io.concurrent(discord.Client.idler, .{ client, io, msg_queue });
             io.sleep(.fromSeconds(10), .boot) catch |err2| switch (err2) {
-                error.Canceled => return undefined,
+                error.Canceled => return,
                 // else => return MainError.UnsupportedClock,
             };
             continue;

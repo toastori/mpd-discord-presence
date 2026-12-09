@@ -10,9 +10,7 @@ const config = @import("../config.zig");
 
 const albumart_get = @import("albumart.zig").get;
 
-pub const MainError =
-    error{ UnsupportedClock, FormatterInitFailed } ||
-    Allocator.Error;
+pub const MainError = error{ FormatterInitFailed } || Allocator.Error;
 pub fn main(
     ally: Allocator,
     io: Io,
@@ -51,21 +49,9 @@ pub fn main(
 
     const state_line2: ?*Formatter = if (state_l2 != null) &state_l2.? else null;
 
-    while (true) {
-        innerMain(ally, io, client, &details, &state, state_line2, signal_queue, msg_queue) catch |err| switch (err) {
-            QueueingError.UnsupportedClock, QueueingError.Unexpected => return MainError.UnsupportedClock,
-            QueueingError.NoSpaceLeft => {
-                std.log.warn("activity too long to write, skipped", .{});
-                continue;
-            },
-        };
-        return; // no error, is peaceful return
-    }
+    innerMain(ally, io, client, &details, &state, state_line2, signal_queue, msg_queue);
 }
 
-const QueueingError =
-    error{ UnsupportedClock, Unexpected } ||
-    std.fmt.BufPrintError;
 fn innerMain(
     ally: Allocator,
     io: Io,
@@ -75,7 +61,7 @@ fn innerMain(
     state_line2: ?*Formatter,
     signal_queue: *Io.Queue(?global.Signal),
     msg_queue: *Io.Queue(discord.MsgQueueItem),
-) QueueingError!void {
+) void {
     var details_buf: [1024]u8 = undefined;
     var state_buf: [1024]u8 = undefined;
     var state_line2_buf: [1024]u8 = undefined;
@@ -127,12 +113,12 @@ fn innerMain(
         }
 
         details.evaluate();
-        const details_str = try std.fmt.bufPrint(&details_buf, "{f}", .{details});
+        const details_str = std.fmt.bufPrint(&details_buf, "{f}", .{details}) catch continue; // skip activity if too long to write
         state.evaluate();
-        const state_str = try std.fmt.bufPrint(&state_buf, "{f}", .{state});
+        const state_str = std.fmt.bufPrint(&state_buf, "{f}", .{state}) catch continue; // skip activity if too long to write
         const state_line2_str = if (state_line2) |state_l2| blk: {
             state_l2.evaluate();
-            break :blk try std.fmt.bufPrint(&state_line2_buf, "{f}", .{state_l2});
+            break :blk std.fmt.bufPrint(&state_line2_buf, "{f}", .{state_l2}) catch continue; // skip activity if too long to write
         } else null;
 
         const activity: discord.Activity = .{
@@ -148,6 +134,6 @@ fn innerMain(
             } else null,
         };
 
-        try client.updateActivity(io, activity, msg_queue);
+        client.updateActivity(io, activity, msg_queue) catch continue; // skip activity if too long to write
     }
 }
