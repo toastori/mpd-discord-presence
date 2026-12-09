@@ -14,13 +14,17 @@ pub var songinfo: SongInfo = .{ .filepath = undefined };
 var songinfo_mutex: std.Io.Mutex = .init;
 var str_buf: std.ArrayList(u8) = .empty;
 
+pub fn init(str_buf_slice: []u8) void {
+    str_buf = .fromOwnedSlice(str_buf_slice);
+}
+
 /// Reinitialize
-pub fn deinit(ally: Allocator, io: Io) void {
+pub fn deinit(io: Io) void {
     songinfo_mutex.lock(io) catch {};
     defer songinfo_mutex.unlock(io);
 
     songinfo = .{ .filepath = undefined };
-    str_buf.deinit(ally);
+    str_buf.clearRetainingCapacity();
 }
 
 /// Reset global states to init (likely)
@@ -77,9 +81,11 @@ pub fn songinfoUnlock(io: Io) void {
     songinfo_mutex.unlock(io);
 }
 
-pub const UpdateSongInfoError =
-    error{ Canceled, ReadFailed } || Allocator.Error;
-pub fn updateSongInfos(ally: Allocator, io: Io, r: *Io.Reader) UpdateSongInfoError!void {
+pub const UpdateSongInfoError = error{ Canceled, ReadFailed };
+pub fn updateSongInfos(io: Io, r: *Io.Reader) UpdateSongInfoError!void {
+    var fake_ally = std.heap.FixedBufferAllocator.init(&.{});
+    const ally = fake_ally.allocator();
+
     songinfoLock(io) catch return;
     defer songinfoUnlock(io);
 
@@ -99,7 +105,7 @@ pub fn updateSongInfos(ally: Allocator, io: Io, r: *Io.Reader) UpdateSongInfoErr
     }) |line| {
         if (std.mem.startsWith(u8, line, "ACK ")) @panic(line);
         if (std.mem.startsWith(u8, line, "OK")) break;
-        try updateSongInfoSingle(ally, line);
+        updateSongInfoSingle(ally, line) catch {}; // ignore allocation failure
     }
 }
 

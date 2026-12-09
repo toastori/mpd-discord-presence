@@ -15,15 +15,14 @@ const rpc_main = @import("works/rpc.zig").main;
 const albumart_client = &@import("works/albumart.zig").client;
 
 pub fn main(init: std.process.Init) void {
+    const arena = init.arena.allocator();
     const gpa = init.gpa;
     const io = init.io;
 
-    var arena_allocator: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_allocator.deinit();
-    const arena = arena_allocator.allocator();
-
     // Global
-    defer global.deinit(gpa, io);
+    var global_str_buf: [8192]u8 = undefined;
+    global.init(&global_str_buf);
+    defer global.deinit(io);
 
     // Config
     config.init(gpa, arena, io, init.environ_map) catch
@@ -58,7 +57,7 @@ fn innerMain(ally: Allocator, io: Io, envmap: *std.process.Environ.Map) JuicyErr
 
     var client: discord.Client = .new(config.get().client_id);
 
-    try select.concurrent(.mpd, mpd_main, .{ ally, io, &signal_queue });
+    try select.concurrent(.mpd, mpd_main, .{ io, &signal_queue });
     try select.concurrent(.msg_queue, msg_queue_main, .{ ally, io, &client, &signal_queue, &msg_queue });
 
     while (true) {

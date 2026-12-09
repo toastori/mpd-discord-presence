@@ -7,8 +7,8 @@ const Stream = Io.net.Stream;
 const global = @import("../global.zig");
 const config = @import("../config.zig");
 
-pub const MainError = error{ UnexpectedResponse, InvalidMpdAddr } || Allocator.Error;
-pub fn main(ally: Allocator, io: Io, queue: *Io.Queue(?global.Signal)) MainError!void {
+pub const MainError = error{ UnexpectedResponse, InvalidMpdAddr };
+pub fn main(io: Io, queue: *Io.Queue(?global.Signal)) MainError!void {
     var conn_retry_printed: bool = false;
 
     const addr = try classifyAddr(config.get().mpd_addr);
@@ -37,8 +37,7 @@ pub fn main(ally: Allocator, io: Io, queue: *Io.Queue(?global.Signal)) MainError
 
         std.log.info("mpd connected", .{});
 
-        innerMain(ally, io, r, w, queue) catch |err| switch (err) {
-            InnerError.OutOfMemory => return MainError.OutOfMemory,
+        innerMain(io, r, w, queue) catch |err| switch (err) {
             InnerError.UnexpectedResponse => return MainError.UnexpectedResponse,
             InnerError.ReadFailed, InnerError.WriteFailed => {
                 std.log.info("mpd disconnected", .{});
@@ -50,10 +49,8 @@ pub fn main(ally: Allocator, io: Io, queue: *Io.Queue(?global.Signal)) MainError
     }
 }
 
-const InnerError =
-    error{ ReadFailed, WriteFailed, UnexpectedResponse } ||
-    Allocator.Error;
-fn innerMain(ally: Allocator, io: Io, r: *Io.Reader, w: *Io.Writer, queue: *Io.Queue(?global.Signal)) InnerError!void {
+const InnerError = error{ ReadFailed, WriteFailed, UnexpectedResponse };
+fn innerMain(io: Io, r: *Io.Reader, w: *Io.Writer, queue: *Io.Queue(?global.Signal)) InnerError!void {
     while (true) {
         // PlayInfo / Status
         try w.writeAll("status\n");
@@ -67,7 +64,7 @@ fn innerMain(ally: Allocator, io: Io, r: *Io.Reader, w: *Io.Writer, queue: *Io.Q
         if (song_changed) {
             try w.writeAll("currentsong\n");
             try w.flush();
-            global.updateSongInfos(ally, io, r) catch |err| switch (err) {
+            global.updateSongInfos(io, r) catch |err| switch (err) {
                 error.Canceled => return,
                 else => |e| return e,
             };
