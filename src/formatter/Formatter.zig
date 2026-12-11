@@ -15,10 +15,38 @@ eval: std.DynamicBitSetUnmanaged,
 songinfo: *const SongInfo,
 
 /// Initialize Fmt
-pub fn init(allocator: Allocator, fmt: [:0]const u8, songinfo: *const SongInfo, err_w: *Io.Writer) !Formatter {
+pub fn init(allocator: Allocator, fmt: [:0]const u8, songinfo: *const SongInfo, err_w: *Io.Writer) !struct {Formatter, SongInfo.Needed} {
     var tok = try parser.Tokenizer.init(fmt);
     const parsed = try parser.parseTokens(allocator, &tok, err_w);
-    return Formatter.initRaw(allocator, parsed.fmt, parsed.str, songinfo);
+    const needed = parseNeeded(parsed.fmt);
+    return .{ try Formatter.initRaw(allocator, parsed.fmt, parsed.str, songinfo), needed };
+}
+
+fn parseNeeded(nodes: []const Node) SongInfo.Needed {
+    var result: SongInfo.Needed = .{};
+    for (nodes) |node| {
+        switch (node) {
+            .tag => |tag| switch (tag) {
+                .@"track artist" => result.trackartist = true,
+                .@"album artist", .artist => {
+                    result.trackartist = true;
+                    result.albumartist = true;
+                    result.performer = true;
+                    result.composer = true;
+                },
+                .composer => result.composer = true,
+                .performer => result.performer = true,
+                .album => result.album = true,
+                .label => result.label = true,
+                .title => result.title = true,
+                .genre => result.genre = true,
+                .date => result.date = true,
+                else => {},
+            },
+            else => {},
+        }
+    }
+    return result;
 }
 
 /// Initialize from direct resources

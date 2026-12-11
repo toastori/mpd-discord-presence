@@ -4,6 +4,7 @@ const Io = std.Io;
 
 const discord = @import("../discord.zig");
 const Formatter = @import("../formatter/Formatter.zig");
+const SongInfo = @import("../song_state/SongInfo.zig");
 
 const global = @import("../global.zig");
 const config = @import("../config.zig");
@@ -22,25 +23,37 @@ pub fn main(
         var stderr_buf: [512]u8 = undefined;
         var stderr = std.Io.File.stderr().writer(io, &stderr_buf);
 
-        var first = Formatter.init(ally, config.get().details, &global.songinfo, &stderr.interface) catch |err| switch (err) {
-            error.BufTooLong, error.ParseError => null,
+        var first, const needed1 = Formatter.init(ally, config.get().details, &global.songinfo, &stderr.interface) catch |err| switch (err) {
+            error.BufTooLong, error.ParseError => .{ null, SongInfo.Needed{} },
             error.OutOfMemory => return MainError.OutOfMemory,
         };
         errdefer if (first != null) first.?.deinit(ally);
-        var second = Formatter.init(ally, config.get().state, &global.songinfo, &stderr.interface) catch |err| switch (err) {
-            error.BufTooLong, error.ParseError => null,
+        var second, const needed2 = Formatter.init(ally, config.get().state, &global.songinfo, &stderr.interface) catch |err| switch (err) {
+            error.BufTooLong, error.ParseError => .{ null, SongInfo.Needed{} },
             error.OutOfMemory => return MainError.OutOfMemory,
         };
         errdefer if (second != null) second.?.deinit(ally);
-        var third = if (config.get().state_line2) |state_line2|
+        var third, const needed3 = if (config.get().state_line2) |state_line2|
             Formatter.init(ally, state_line2, &global.songinfo, &stderr.interface) catch |err| switch (err) {
                 error.BufTooLong, error.ParseError => return MainError.FormatterInitFailed,
                 error.OutOfMemory => return MainError.OutOfMemory,
-            } else null;
+            } else .{ null, SongInfo.Needed{} };
         errdefer if (third != null) third.?.deinit(ally);
+
 
         stderr.interface.flush() catch {};
         if (first == null or second == null) return MainError.FormatterInitFailed;
+
+        global.songinfoLock(io) catch return;
+        defer global.songinfoUnlock(io);
+        global.songinfo.needed = @fromBackingInt(@backingInt(needed1) | @backingInt(needed2) | @backingInt(needed3));
+        if (config.get().search_albumart) {
+            global.songinfo.needed.albumartist = true;
+            global.songinfo.needed.trackartist = true;
+            global.songinfo.needed.composer = true;
+            global.songinfo.needed.performer = true;
+        }
+
         break :blk .{ first.?, second.?, third };
     };
     defer details.deinit(ally);

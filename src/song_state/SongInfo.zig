@@ -23,6 +23,20 @@ channels: ?u16 = null,
 samplerate: ?u32 = null,
 musicbrainz: ?MusicBrainzID = null,
 
+needed: Needed = .{},
+
+pub const Needed = packed struct(u9) {
+    trackartist: bool = false,
+    albumartist: bool = false,
+    composer: bool = false,
+    performer: bool = false,
+    album: bool = false,
+    label: bool = false,
+    title: bool = false,
+    genre: bool = false,
+    date: bool = false,
+};
+
 pub fn artist(self: @This()) ?[]const u8 {
     return self.trackartist orelse self.albumartist orelse self.composer orelse self.performer;
 }
@@ -148,23 +162,23 @@ pub fn assign(self: *@This(), ally: Allocator, str_buf: *std.ArrayList(u8), key:
             } else @panic("unexpected unparsable samplerate in songinfo.format"); // TODO properly catch the errors
         },
         .Track => self.tracknumber = std.fmt.parseInt(u16, value, 10) catch null,
-        .Disc => self.discnumber = std.fmt.parseInt(u16, value, 10) catch null,
+        .Disc  => self.discnumber  = std.fmt.parseInt(u16, value, 10) catch null,
         else => {
             const start = str_buf.items.len;
             try str_buf.appendSlice(ally, value);
 
             switch (key_enum) {
-                .file => self.filepath = str_buf.items[start..],
-                .Artist => self.trackartist = str_buf.items[start..],
-                .AlbumArtist => self.albumartist = str_buf.items[start..],
-                .Composer => self.composer = str_buf.items[start..],
-                .Performer => self.performer = str_buf.items[start..],
-                .Album => self.album = str_buf.items[start..],
-                .Label => self.label = str_buf.items[start..],
-                .Title => self.title = str_buf.items[start..],
-                .Genre => self.genre = str_buf.items[start..],
-                .Date => self.date = str_buf.items[start..],
-                .musicbrainz_albumid => self.musicbrainz = .{ .release = str_buf.items[start..] },
+                .file        =>                                self.filepath = str_buf.items[start..],
+                .Artist      => if (self.needed.trackartist) { self.trackartist = str_buf.items[start..]; },
+                .AlbumArtist => if (self.needed.albumartist) { self.albumartist = str_buf.items[start..]; },
+                .Composer    => if (self.needed.composer)    { self.composer = str_buf.items[start..]; },
+                .Performer   => if (self.needed.performer)   { self.performer = str_buf.items[start..]; },
+                .Album       => if (self.needed.album)       { self.album = str_buf.items[start..]; },
+                .Label       => if (self.needed.label)       { self.label = str_buf.items[start..]; },
+                .Title       => if (self.needed.title)       { self.title = str_buf.items[start..]; },
+                .Genre       => if (self.needed.genre)       { self.genre = str_buf.items[start..]; },
+                .Date        => if (self.needed.date)        { self.date = str_buf.items[start..]; },
+                .musicbrainz_albumid        => self.musicbrainz = .{ .release = str_buf.items[start..] },
                 .musicbrainz_releasegroupid => self.musicbrainz = .{ .release_group = str_buf.items[start..] },
                 else => unreachable,
             }

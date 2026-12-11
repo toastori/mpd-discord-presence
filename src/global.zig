@@ -90,7 +90,7 @@ pub fn updateSongInfos(io: Io, r: *Io.Reader) UpdateSongInfoError!void {
 
     // reset
     str_buf.clearRetainingCapacity();
-    songinfo = .{ .filepath = undefined };
+    songinfo = .{ .filepath = undefined, .needed = songinfo.needed };
 
     var maybe_too_long_use: [512]u8 = undefined;
 
